@@ -25,15 +25,15 @@
     <!-- Current Streak + Ring + Flame -->
     <circle cx="640" cy="122" r="56.0" fill="none" stroke="#17191D" stroke-width="8"/>
     <circle cx="640" cy="122" r="56.0" fill="none" stroke="#FF8A3D" stroke-width="8" stroke-linecap="round"
-            stroke-dasharray="351.9 351.9" transform="rotate(-90 640 122)"/>
+            stroke-dasharray="234.6 351.9" transform="rotate(-90 640 122)"/>
     <path class="flame" d="M640 50c3 7 11 11 11 20 0 6-5 11-11 11s-11-5-11-11c0-5 3-9 5-12 0 4 2 6 4 6-1-5 0-10 2-14z" fill="#FFD45C"/>
-    <text x="640" y="140" text-anchor="middle" font-family="'Bricolage Grotesque'" font-weight="800" font-size="44" fill="#F3EEE6">3</text>
+    <text x="640" y="140" text-anchor="middle" font-family="'Bricolage Grotesque'" font-weight="800" font-size="44" fill="#F3EEE6">2</text>
     <text x="640" y="202" text-anchor="middle" font-family="'Fragment Mono'" font-size="13" fill="#FF8A3D">CURRENT STREAK</text>
-    <text x="640" y="220" text-anchor="middle" font-family="'Fragment Mono'" font-size="11.5" fill="#A29C94">2026-11-30 - 2026-12-02</text>
+    <text x="640" y="220" text-anchor="middle" font-family="'Fragment Mono'" font-size="11.5" fill="#A29C94">2026-11-30 - 2026-12-01</text>
 
     <!-- Longest Streak -->
     <text x="1067" y="64" text-anchor="middle" font-family="'Fragment Mono'" font-size="13" fill="#A29C94">LONGEST STREAK</text>
     <text x="1067" y="138" text-anchor="middle" font-family="'Bricolage Grotesque'" font-weight="800" font-size="62" fill="#FFD45C">3</text>
-    <text x="1067" y="182" text-anchor="middle" font-family="'Fragment Mono'" font-size="12.5" fill="#A29C94">2026-11-30 - 2026-12-02</text>
+    <text x="1067" y="182" text-anchor="middle" font-family="'Fragment Mono'" font-size="12.5" fill="#A29C94">2026-10-28 - 2026-10-30</text>
     
 </svg>
