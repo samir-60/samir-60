@@ -28,7 +28,7 @@ jobs:
 
       - name: Render SVG profile cards
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.PROFILE_TOKEN || secrets.GITHUB_TOKEN }}
         run: python profile/render.py
 
       - name: Commit updated cards if changed

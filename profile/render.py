@@ -486,15 +486,32 @@ def fetch_github_data(username: str) -> dict[str, Any]:
             avatarUrl(size: 256)
             createdAt
             followers { totalCount }
-            repositories(first: 100, ownerAffiliations: OWNER, isFork: false) {
+            repositories(first: 100, ownerAffiliations: OWNER, orderBy: {field: PUSHED_AT, direction: DESC}) {
               totalCount
               nodes {
+                name
+                description
+                url
+                isPrivate
+                isFork
                 stargazerCount
+                primaryLanguage { name }
                 languages(first: 10, orderBy: {field: SIZE, direction: DESC}) {
                   edges {
                     size
                     node { name color }
                   }
+                }
+              }
+            }
+            pinnedItems(first: 4, types: REPOSITORY) {
+              nodes {
+                ... on Repository {
+                  name
+                  description
+                  url
+                  isPrivate
+                  primaryLanguage { name }
                 }
               }
             }
@@ -563,13 +580,48 @@ def fetch_github_data(username: str) -> dict[str, Any]:
             stars = 0
             for repo in res["repositories"]["nodes"]:
                 stars += repo["stargazerCount"]
-                for edge in repo["languages"]["edges"]:
-                    nm = edge["node"]["name"]
-                    clr = edge["node"]["color"] or TANGERINE
-                    if nm not in lang_totals:
-                        lang_totals[nm] = [0, clr]
-                    lang_totals[nm][0] += edge["size"]
+                if not repo.get("isFork"):
+                    for edge in repo["languages"]["edges"]:
+                        nm = edge["node"]["name"]
+                        clr = edge["node"]["color"] or TANGERINE
+                        if nm not in lang_totals:
+                            lang_totals[nm] = [0, clr]
+                        lang_totals[nm][0] += edge["size"]
             langs = sorted([(k, v[0], v[1]) for k, v in lang_totals.items()], key=lambda x: -x[1])
+
+            # Real pinned or top public repos for Card 11
+            pinned = [p for p in res.get("pinnedItems", {}).get("nodes", []) if p]
+            if len(pinned) < 4:
+                pub_repos = [r for r in res["repositories"]["nodes"] if not r.get("isPrivate") and not r.get("isFork") and r["name"].lower() != username.lower()]
+                pub_repos.sort(key=lambda r: (-r["stargazerCount"], 0))
+                seen_n = {p["name"] for p in pinned}
+                for r in pub_repos:
+                    if r["name"] not in seen_n:
+                        pinned.append(r)
+                        seen_n.add(r["name"])
+                    if len(pinned) == 4:
+                        break
+            real_projects = []
+            proj_colors = [TANGERINE, BLUSH, SAGE, BUTTER]
+            lang_to_tech = {
+                "TypeScript": ["typescript", "react", "tailwindcss", "vercel"],
+                "JavaScript": ["javascript", "nodedotjs", "react", "git"],
+                "Python": ["python", "linux", "gnubash", "git"],
+                "Java": ["openjdk", "mysql", "git", "github"],
+                "PHP": ["php", "typescript", "mysql", "cloudflare"],
+                "HTML": ["html5", "css", "javascript", "git"],
+            }
+            for i, p in enumerate(pinned[:4]):
+                plang = (p.get("primaryLanguage") or {}).get("name") or "Code"
+                real_projects.append({
+                    "name": p["name"],
+                    "desc": p.get("description") or f"GitHub repository {p['name']} built with {plang}.",
+                    "lang": plang,
+                    "tech": lang_to_tech.get(plang, ["git", "github"]),
+                    "url": p.get("url") or f"https://github.com/{username}/{p['name']}",
+                    "color": proj_colors[i % 4],
+                    "visibility": "Private" if p.get("isPrivate") else "Public",
+                })
             years = round((today - created).days / 365.25, 1)
             return {
                 "source": "graphql_all_time",
@@ -589,6 +641,7 @@ def fetch_github_data(username: str) -> dict[str, Any]:
                 "created_at": created.isoformat(),
                 "languages": langs,
                 "days": days,
+                "projects": real_projects or PROFILE["projects"],
                 "achievements": _scrape_achievements(username),
             }
         except Exception as e:
@@ -1882,14 +1935,15 @@ def _wrap_two_lines(text: str, max_w: float, family: str, weight: int, size: flo
     return lines[:2]
 
 
-def render_projects_card() -> str:
+def render_projects_card(data: dict[str, Any]) -> str:
     W, H = 1280, 390
     used: dict[tuple[str, int], set[str]] = {}
     cards_svg = []
     cw, ch = 626.0, 182.0
     gap_x, gap_y = 28.0, 26.0
 
-    for idx, proj in enumerate(PROFILE["projects"][:4]):
+    projects = data.get("projects") or PROFILE["projects"]
+    for idx, proj in enumerate(projects[:4]):
         col_i = idx % 2
         row_i = idx // 2
         x = col_i * (cw + gap_x)
@@ -1996,7 +2050,7 @@ def main() -> None:
         "08-trophies.svg": render_trophies_card(data),
         "09-achievements.svg": render_achievements_card(data),
         "10-cp.svg": render_cp_card(),
-        "11-projects.svg": render_projects_card(),
+        "11-projects.svg": render_projects_card(data),
         "12-link-github.svg": render_link_button("GitHub", "github", TEXT),
         "12-link-linkedin.svg": render_link_button("LinkedIn", "linkedin", TANGERINE),
         "12-link-email.svg": render_link_button("Email", "gmail", BLUSH),
