@@ -60,10 +60,7 @@ PROFILE: dict[str, Any] = {
     "username": "samir-60",
     "name": "Samir Qureshi",
     "roles": [
-        "Founder @ Softyx Limited",
-        "CSE Student @ MU Sylhet",
-        "Full-Stack & 3D Web Dev",
-        "Cybersecurity & AI Builder",
+        "Business Buff | Lifelong Learner | Tech Explorer",
     ],
     "college": "Metropolitan University, Sylhet (2025 - 2029)",
     "location": "Sylhet, Bangladesh",
@@ -460,10 +457,29 @@ def _sample_fallback(username: str) -> dict[str, Any]:
     }
 
 
+def _fetch_all_time_html_days(username: str, start_year: int, end_year: int) -> list[dict[str, Any]]:
+    """Fetch contribution days across all years from start_year to end_year via public HTML."""
+    by_date: dict[str, dict[str, Any]] = {}
+    for yr in range(start_year, end_year + 1):
+        url = f"https://github.com/users/{username}/contributions?from={yr}-01-01&to={yr}-12-31"
+        contrib_html = _http_get(url).decode("utf-8", errors="replace")
+        tips = dict(re.findall(r'for="(contribution-day-component-[^"]+)"[^>]*>([^<]+)<', contrib_html))
+        cells = re.findall(
+            r'data-date="(\d{4}-\d{2}-\d{2})"[^>]*id="(contribution-day-component-[^"]+)"[^>]*data-level="(\d+)"',
+            contrib_html,
+        )
+        for dt_str, cid, lvl in cells:
+            tip = tips.get(cid, "")
+            m = re.match(r"(\d+)\s+contribution", tip)
+            cnt = int(m.group(1)) if m else 0
+            by_date[dt_str] = {"date": dt_str, "count": cnt, "level": int(lvl)}
+    return sorted(by_date.values(), key=lambda x: x["date"])
+
+
 def fetch_github_data(username: str) -> dict[str, Any]:
-    """Fetch real GitHub data via GraphQL (if GITHUB_TOKEN) or public REST/HTML."""
+    """Fetch all-time real GitHub data via GraphQL (if GITHUB_TOKEN) or public REST/HTML."""
     if GITHUB_TOKEN:
-        query = """
+        meta_q = """
         query($login: String!) {
           user(login: $login) {
             name
@@ -485,7 +501,13 @@ def fetch_github_data(username: str) -> dict[str, Any]:
             repositoriesContributedTo(first: 1, contributionTypes: [COMMIT, PULL_REQUEST, ISSUE]) {
               totalCount
             }
-            contributionsCollection {
+          }
+        }
+        """
+        cal_q = """
+        query($login: String!, $from: DateTime!, $to: DateTime!) {
+          user(login: $login) {
+            contributionsCollection(from: $from, to: $to) {
               totalCommitContributions
               totalPullRequestContributions
               totalIssueContributions
@@ -504,18 +526,39 @@ def fetch_github_data(username: str) -> dict[str, Any]:
         }
         """
         try:
-            res = _graphql(query, {"login": username})["user"]
+            res = _graphql(meta_q, {"login": username})["user"]
+            created = dt.date.fromisoformat(res["createdAt"][:10])
+            today = dt.date.today()
             lvl_map = {"NONE": 0, "FIRST_QUARTILE": 1, "SECOND_QUARTILE": 2, "THIRD_QUARTILE": 3, "FOURTH_QUARTILE": 4}
-            days = []
-            for wk in res["contributionsCollection"]["contributionCalendar"]["weeks"]:
-                for d in wk["contributionDays"]:
-                    days.append(
-                        {
+
+            all_days: dict[str, dict[str, Any]] = {}
+            total_commits = 0
+            total_prs = 0
+            total_issues = 0
+            total_contribs = 0
+
+            cur_start = created
+            while cur_start <= today:
+                cur_end = min(today, cur_start + dt.timedelta(days=364))
+                f_iso = f"{cur_start.isoformat()}T00:00:00Z"
+                t_iso = f"{cur_end.isoformat()}T23:59:59Z"
+                cc = _graphql(cal_q, {"login": username, "from": f_iso, "to": t_iso})["user"]["contributionsCollection"]
+                total_commits += cc["totalCommitContributions"]
+                total_prs += cc["totalPullRequestContributions"]
+                total_issues += cc["totalIssueContributions"]
+                total_contribs += cc["contributionCalendar"]["totalContributions"]
+                for wk in cc["contributionCalendar"]["weeks"]:
+                    for d in wk["contributionDays"]:
+                        all_days[d["date"]] = {
                             "date": d["date"],
                             "count": d["contributionCount"],
                             "level": lvl_map.get(d["contributionLevel"], 0),
                         }
-                    )
+                cur_start = cur_end + dt.timedelta(days=1)
+
+            days = sorted(all_days.values(), key=lambda x: x["date"])
+            last_365 = [d for d in days if d["date"] >= (today - dt.timedelta(days=365)).isoformat()]
+
             lang_totals: dict[str, list[Any]] = {}
             stars = 0
             for repo in res["repositories"]["nodes"]:
@@ -527,10 +570,9 @@ def fetch_github_data(username: str) -> dict[str, Any]:
                         lang_totals[nm] = [0, clr]
                     lang_totals[nm][0] += edge["size"]
             langs = sorted([(k, v[0], v[1]) for k, v in lang_totals.items()], key=lambda x: -x[1])
-            created = dt.date.fromisoformat(res["createdAt"][:10])
-            years = round((dt.date.today() - created).days / 365.25, 1)
+            years = round((today - created).days / 365.25, 1)
             return {
-                "source": "graphql",
+                "source": "graphql_all_time",
                 "username": username,
                 "name": res["name"] or PROFILE["name"],
                 "avatar_url": res["avatarUrl"],
@@ -538,10 +580,11 @@ def fetch_github_data(username: str) -> dict[str, Any]:
                 "repos": res["repositories"]["totalCount"],
                 "contributed_to": res["repositoriesContributedTo"]["totalCount"],
                 "stars": stars,
-                "commits": res["contributionsCollection"]["totalCommitContributions"],
-                "prs": res["contributionsCollection"]["totalPullRequestContributions"],
-                "issues": res["contributionsCollection"]["totalIssueContributions"],
-                "total_contributions": res["contributionsCollection"]["contributionCalendar"]["totalContributions"],
+                "commits": total_commits,
+                "prs": total_prs,
+                "issues": total_issues,
+                "total_contributions": total_contribs,
+                "yearly_contributions": sum(d["count"] for d in last_365),
                 "years": years,
                 "created_at": created.isoformat(),
                 "languages": langs,
@@ -551,7 +594,7 @@ def fetch_github_data(username: str) -> dict[str, Any]:
         except Exception as e:
             print(f"[warn] GraphQL failed ({e}), trying public REST/HTML...")
 
-    # Public REST + HTML fallback (works locally without GITHUB_TOKEN)
+    # Public REST + all-time HTML fallback (works locally without GITHUB_TOKEN)
     try:
         user = json.loads(_http_get(f"https://api.github.com/users/{username}").decode("utf-8"))
         repos = json.loads(_http_get(f"https://api.github.com/users/{username}/repos?per_page=100").decode("utf-8"))
@@ -578,25 +621,16 @@ def fetch_github_data(username: str) -> dict[str, Any]:
         }
         langs = sorted([(k, v, lang_colors.get(k, TANGERINE)) for k, v in lang_bytes.items()], key=lambda x: -x[1])
 
-        contrib_html = _http_get(f"https://github.com/users/{username}/contributions").decode("utf-8", errors="replace")
-        tips = dict(re.findall(r'for="(contribution-day-component-[^"]+)"[^>]*>([^<]+)<', contrib_html))
-        cells = re.findall(
-            r'data-date="(\d{4}-\d{2}-\d{2})"[^>]*id="(contribution-day-component-[^"]+)"[^>]*data-level="(\d+)"',
-            contrib_html,
-        )
-        days = []
-        for dt_str, cid, lvl in cells:
-            tip = tips.get(cid, "")
-            m = re.match(r"(\d+)\s+contribution", tip)
-            cnt = int(m.group(1)) if m else 0
-            days.append({"date": dt_str, "count": cnt, "level": int(lvl)})
-        days.sort(key=lambda x: x["date"])
-        total_c = sum(d["count"] for d in days)
         created = dt.date.fromisoformat(user["created_at"][:10])
-        years = round((dt.date.today() - created).days / 365.25, 1)
+        today = dt.date.today()
+        days = _fetch_all_time_html_days(username, created.year, today.year)
+        days = [d for d in days if d["date"] >= created.isoformat() and d["date"] <= today.isoformat()]
+        last_365 = [d for d in days if d["date"] >= (today - dt.timedelta(days=365)).isoformat()]
+        total_c = sum(d["count"] for d in days)
+        years = round((today - created).days / 365.25, 1)
 
         return {
-            "source": "public_rest",
+            "source": "public_rest_all_time",
             "username": username,
             "name": user.get("name") or PROFILE["name"],
             "avatar_url": user.get("avatar_url") or f"https://avatars.githubusercontent.com/{username}",
@@ -608,6 +642,7 @@ def fetch_github_data(username: str) -> dict[str, Any]:
             "prs": 0,
             "issues": 0,
             "total_contributions": total_c,
+            "yearly_contributions": sum(d["count"] for d in last_365),
             "years": years,
             "created_at": created.isoformat(),
             "languages": langs,
@@ -617,26 +652,18 @@ def fetch_github_data(username: str) -> dict[str, Any]:
     except Exception as e:
         print(f"[warn] Public GitHub REST failed ({e}), trying HTML scrape...")
         try:
-            contrib_html = _http_get(f"https://github.com/users/{username}/contributions").decode("utf-8", errors="replace")
-            tips = dict(re.findall(r'for="(contribution-day-component-[^"]+)"[^>]*>([^<]+)<', contrib_html))
-            cells = re.findall(
-                r'data-date="(\d{4}-\d{2}-\d{2})"[^>]*id="(contribution-day-component-[^"]+)"[^>]*data-level="(\d+)"',
-                contrib_html,
-            )
-            days = []
-            for dt_str, cid, lvl in cells:
-                tip = tips.get(cid, "")
-                m = re.match(r"(\d+)\s+contribution", tip)
-                cnt = int(m.group(1)) if m else 0
-                days.append({"date": dt_str, "count": cnt, "level": int(lvl)})
-            days.sort(key=lambda x: x["date"])
+            today = dt.date.today()
+            days = _fetch_all_time_html_days(username, 2025, today.year)
+            days = [d for d in days if d["date"] <= today.isoformat()]
             if not days:
                 raise RuntimeError("No contribution days parsed")
+            last_365 = [d for d in days if d["date"] >= (today - dt.timedelta(days=365)).isoformat()]
             total_c = sum(d["count"] for d in days)
             base = _sample_fallback(username)
-            base["source"] = "html_fallback"
+            base["source"] = "html_all_time"
             base["days"] = days
             base["total_contributions"] = total_c
+            base["yearly_contributions"] = sum(d["count"] for d in last_365)
             base["commits"] = total_c
             return base
         except Exception as e2:
@@ -817,7 +844,7 @@ def render_header(data: dict[str, Any], avatar_uri: str, tiles: list[tuple[float
         ("Followers", str(data["followers"]), TANGERINE),
         ("Stars", str(data["stars"]), BUTTER),
         ("Repos", str(data["repos"]), SAGE),
-        ("Yearly Contribs", str(data["total_contributions"]), BLUSH),
+        ("All-Time Contribs", str(data["total_contributions"]), BLUSH),
     ]
     pill_svg = []
     px = rx
@@ -849,16 +876,14 @@ def render_header(data: dict[str, Any], avatar_uri: str, tiles: list[tuple[float
         f'{esc(PROFILE["status"])}</text></g>'
     )
 
-    # Role typewriter CSS/text
-    role_els = []
-    for i, r in enumerate(roles):
-        role_els.append(
-            f'<text class="role r{i}" x="{rx:.1f}" y="196" font-family="\'Fragment Mono\'" '
-            f'font-size="18" fill="{TANGERINE}">&gt; {esc(r)}</text>'
-        )
+    # Role typewriter (single clean line with clipPath reveal — zero overlap)
+    role_text = "> " + PROFILE["roles"][0]
+    track_chars(used, "Fragment Mono", 400, role_text)
+    role_w = measure_text(role_text, "Fragment Mono", 400, 18)
 
     defs = f"""
     <clipPath id="avClip"><circle cx="{cx:.1f}" cy="{cy:.1f}" r="{av_r:.1f}"/></clipPath>
+    <clipPath id="roleClip"><rect class="role-mask" x="{rx:.1f}" y="172" width="{role_w + 10:.1f}" height="32"/></clipPath>
     <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="{TANGERINE}"/>
       <stop offset="50%" stop-color="{BUTTER}"/>
@@ -878,13 +903,12 @@ def render_header(data: dict[str, Any], avatar_uri: str, tiles: list[tuple[float
     .tile{{transform-box:fill-box;transform-origin:center;animation:tileAssemble 14s ease-in-out infinite;}}
     .av-photo{{animation:photoFade 14s ease-in-out infinite;}}
     .scan-bar{{animation:scanSweep 14s ease-in-out infinite;}}
-    .role{{opacity:1;animation:roleCycle 12s linear infinite;}}
-    .r0{{animation-delay:0s;}}.r1{{animation-delay:3s;}}.r2{{animation-delay:6s;}}.r3{{animation-delay:9s;}}
+    .role-mask{{animation:roleType 7s steps(48,end) infinite;}}
     .cursor{{animation:blink 0.9s steps(2,start) infinite;}}
     @keyframes spin{{to{{transform:rotate(360deg);}}}}
     @keyframes spinRev{{to{{transform:rotate(-360deg);}}}}
     @keyframes blink{{0%,49%{{opacity:1;}}50%,100%{{opacity:0;}}}}
-    @keyframes roleCycle{{0%,23%{{opacity:1;}}25%,98%{{opacity:0;}}100%{{opacity:1;}}}}
+    @keyframes roleType{{0%{{width:0;}}45%,90%{{width:{role_w + 10:.1f}px;}}100%{{width:0;}}}}
     @keyframes tileAssemble{{
       0%{{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--r)) scale(0.3);}}
       18%,52%{{opacity:1;transform:translate(0px,0px) rotate(0deg) scale(1);}}
@@ -903,7 +927,8 @@ def render_header(data: dict[str, Any], avatar_uri: str, tiles: list[tuple[float
       100%{{transform:translateX(200px);opacity:0;}}
     }}
     """
-    static_role = f'<text x="{rx:.1f}" y="196" font-family="\'Fragment Mono\'" font-size="18" fill="{TANGERINE}">&gt; {esc(roles[0])}</text>'
+    static_role = f'<text x="{rx:.1f}" y="196" font-family="\'Fragment Mono\'" font-size="18" fill="{TANGERINE}">{esc(role_text)}</text>'
+    anim_role = f'<g clip-path="url(#roleClip)">{static_role}</g>'
 
     body = f"""
     <g opacity="0.95">{''.join(weeks_bars)}</g>
@@ -920,8 +945,8 @@ def render_header(data: dict[str, Any], avatar_uri: str, tiles: list[tuple[float
 
     <text x="{rx:.1f}" y="76" font-family="'Fragment Mono'" font-size="15" fill="{MUTED}">{esc(whoami)}</text>
     <text x="{rx:.1f}" y="150" font-family="'Bricolage Grotesque'" font-weight="800" font-size="70" fill="{TEXT}" letter-spacing="-1.5">{esc(name)}</text>
-    {static_role if STATIC else ''.join(role_els)}
-    <rect class="cursor" x="{rx + measure_text('> ' + roles[0], 'Fragment Mono', 400, 18) + 8:.1f}" y="180" width="10" height="20" rx="2" fill="{TANGERINE}"/>
+    {static_role if STATIC else anim_role}
+    <rect class="cursor" x="{rx + role_w + 8:.1f}" y="180" width="10" height="20" rx="2" fill="{TANGERINE}"/>
 
     <!-- Location / College / Learning with drawn icons -->
     <g transform="translate({rx:.1f},222)">
@@ -1354,7 +1379,7 @@ def render_streak_card(data: dict[str, Any]) -> str:
     used: dict[tuple[str, int], set[str]] = {}
     days = data["days"]
     cur_s, cs, ce, long_s, ls, le = _compute_streaks(days)
-    first_d = days[0]["date"] if days else data["created_at"]
+    first_d = data["created_at"]
     last_d = days[-1]["date"] if days else dt.date.today().isoformat()
 
     total_str = str(data["total_contributions"])
